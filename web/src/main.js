@@ -2,374 +2,412 @@ import cytoscape from "cytoscape";
 
 import {
   communityColor,
-  edgeOpacity,
-  edgeWidth,
   nodeDisplayLabel,
-  nodeSize,
   publicationsForNode,
   resolveTheme,
   validateGraphData,
 } from "./graph-data.js";
-import { labelFontSize, syncGraphAppearance } from "./graph-appearance.js";
-import { restoreGeneratedLayout, viewportPadding } from "./graph-layout.js";
+import {
+  edgeAppearance,
+  graphStyles,
+  placeLabels,
+  syncEdgeCurves,
+  syncGraphAppearance,
+} from "./graph-appearance.js";
+import { atlasPositions } from "./graph-layout.js";
 import { renderSourceStatus } from "./source-status.js";
 import "./styles.css";
 
-const elements = {
-  title: document.querySelector("#page-title"),
-  summary: document.querySelector("#graph-summary"),
-  updatedAt: document.querySelector("#updated-at"),
-  sourceStatus: document.querySelector("#source-status"),
-  loading: document.querySelector("#loading"),
-  error: document.querySelector("#error"),
-  errorMessage: document.querySelector("#error-message"),
-  resetButton: document.querySelector("#reset-button"),
-  themeButton: document.querySelector("#theme-button"),
-  tooltip: document.querySelector("#tooltip"),
-  tooltipName: document.querySelector("#tooltip-name"),
-  tooltipCount: document.querySelector("#tooltip-count"),
-  details: document.querySelector("#details"),
-  detailsClose: document.querySelector("#details-close"),
-  detailsName: document.querySelector("#details-name"),
-  detailsSummary: document.querySelector("#details-summary"),
-  publicationList: document.querySelector("#publication-list"),
-};
+const app = document.querySelector("#app");
+const stage = document.querySelector(".graph-stage");
+const labels = document.querySelector("#labels");
+const tooltip = document.querySelector("#tooltip");
+const details = document.querySelector("#details");
+const closeDetails = document.querySelector("#details-close");
+const sourceStatus = document.querySelector("#source-status");
+const themeButton = document.querySelector("#theme-button");
+const index = document.querySelector("#author-index");
+const search = index.querySelector("input");
+const matches = document.querySelector("#matches");
+const findButton = document.querySelector("#find");
+const textMeasurer = document.createElement("canvas").getContext("2d");
 
-const mediaTheme = window.matchMedia("(prefers-color-scheme: dark)");
-let manualTheme = readStoredTheme();
-let activeTheme = resolveTheme(manualTheme, mediaTheme.matches);
 let graph;
 let graphData;
+let authors;
 let selectedNode;
+let previewedNode;
+let basePositions;
+const dragged = new Map();
+const labelButtons = new Map();
+let labelFrame;
+let activeTheme = resolveTheme(readStoredTheme());
 
-applyDocumentTheme(activeTheme);
+applyTheme(activeTheme);
 void initialize();
 
 async function initialize() {
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}data/graph.json`);
-    if (!response.ok) {
-      throw new Error(`The graph data request returned ${response.status}.`);
-    }
+    if (!response.ok) throw new Error(`The graph data request returned ${response.status}.`);
     graphData = validateGraphData(await response.json());
-    renderMetadata(graphData);
-    graph = createGraph(graphData);
-    syncGraphAppearance(graph);
+    authors = new Map(graphData.nodes.map((node) => [node.id, node]));
+    renderMetadata();
+    graph = createGraph();
+    fitAtlas();
     bindGraphEvents();
-    elements.resetButton.addEventListener("click", resetGraph);
-    elements.detailsClose.addEventListener("click", clearSelection);
-    elements.loading.hidden = true;
+    bindIndex();
+    new ResizeObserver(() => fitAtlas()).observe(stage);
+    document.querySelector("#loading").hidden = true;
   } catch (error) {
-    showError(error);
+    document.querySelector("#loading").hidden = true;
+    document.querySelector("#error").hidden = false;
+    document.querySelector("#error-message").textContent = error instanceof Error ? error.message : String(error);
   }
 }
 
-function createGraph(data) {
-  const nodes = data.nodes.map((node) => ({
+function renderMetadata() {
+  const { meta } = graphData;
+  const focal = authors.get(meta.focal_author_id);
+  const title = document.querySelector("#page-title");
+  const family = document.createElement("em");
+  family.textContent = nodeDisplayLabel(focal);
+  title.replaceChildren(focal.label.slice(0, focal.label.lastIndexOf(family.textContent)), family);
+  document.title = `${focal.label} · Co-author network`;
+  document.querySelector("#years").textContent = meta.year_range.join("–");
+  document.querySelector("#graph-summary").textContent = `${meta.coauthor_count} co-authors`;
+  const papers = document.querySelector("#all-papers");
+  papers.textContent = `${meta.publication_count} publications`;
+  papers.hidden = false;
+  papers.onclick = () => selectAuthor(focal.id);
+  renderSourceStatus(sourceStatus, meta);
+}
+
+function createGraph() {
+  const nodes = graphData.nodes.map((node) => ({
     data: {
       ...node,
-      display_label: nodeDisplayLabel(node),
-      size: nodeSize(node.publication_count, node.is_focal),
-      font_size: labelFontSize(node.is_focal, 1),
-      label_outline_width: 1.5,
-      label_margin: 4,
-      color: communityColor(node.community, activeTheme),
-      label_color: activeTheme === "dark" ? "#e8eef8" : "#172033",
-      label_outline: activeTheme === "dark" ? "#07111f" : "#f6f8fc",
-      focal_color: "#ffffff",
-      focal_border: activeTheme === "dark" ? "#60a5fa" : "#2563eb",
-      selection_border: activeTheme === "dark" ? "#ffffff" : "#0f172a",
+      monogram: node.label.split(/\s+/).map((part) => part[0]).join("").slice(0, 3),
+      size: 10,
+      font_size: 12,
+      inscription: "",
     },
     position: { x: node.x, y: node.y },
   }));
-  const edgeColor = activeTheme === "dark" ? "#91a4bf" : "#64748b";
-  const edges = data.edges.map((edge) => ({
+  const edges = graphData.edges.map((edge) => ({
     data: {
       ...edge,
-      width: edgeWidth(edge.publication_count),
-      opacity: edgeOpacity(edge.publication_count),
-      color: edgeColor,
+      ...edgeAppearance(edge, authors.get(edge.source), authors.get(edge.target)),
     },
   }));
-
   return cytoscape({
     container: document.querySelector("#cy"),
     elements: { nodes, edges },
-    layout: { name: "preset", fit: true, padding: viewportPadding(window.innerWidth) },
-    minZoom: 0.04,
-    maxZoom: 3.2,
-    wheelSensitivity: 0.22,
-    style: [
-      {
-        selector: "node",
-        style: {
-          width: "data(size)",
-          height: "data(size)",
-          shape: "ellipse",
-          "background-color": "data(color)",
-          "border-width": 2,
-          "border-color": "data(label_outline)",
-          label: "data(display_label)",
-          color: "data(label_color)",
-          "font-family": "Inter, ui-sans-serif, system-ui, sans-serif",
-          "font-size": "data(font_size)",
-          "font-weight": 600,
-          "text-outline-color": "data(label_outline)",
-          "text-outline-width": "data(label_outline_width)",
-          "text-valign": "bottom",
-          "text-margin-y": "data(label_margin)",
-          "text-wrap": "none",
-          "overlay-opacity": 0,
-          "transition-property": "opacity, border-width, border-color",
-          "transition-duration": "160ms",
-        },
-      },
-      {
-        selector: "node[?is_focal]",
-        style: {
-          "background-color": "data(focal_color)",
-          "border-width": 3,
-          "border-color": "data(focal_border)",
-          "z-index": 10,
-        },
-      },
-      {
-        selector: "edge",
-        style: {
-          width: "data(width)",
-          "line-color": "data(color)",
-          "curve-style": "bezier",
-          opacity: "data(opacity)",
-          "overlay-opacity": 0,
-          "transition-property": "opacity, line-color",
-          "transition-duration": "160ms",
-        },
-      },
-      {
-        selector: ".muted",
-        style: { opacity: 0.07 },
-      },
-      {
-        selector: "edge.focused",
-        style: { opacity: 0.9 },
-      },
-      {
-        selector: "node.selected",
-        style: {
-          "border-width": 5,
-          "border-color": "data(selection_border)",
-        },
-      },
-    ],
+    layout: { name: "preset", fit: false },
+    minZoom: 0.6,
+    maxZoom: 4,
+    boxSelectionEnabled: false,
+    autounselectify: true,
+    style: graphStyles(activeTheme),
   });
+}
+
+function reservedAreas() {
+  const origin = stage.getBoundingClientRect();
+  return [...app.querySelectorAll(".identity, .toolbar")].flatMap((element) => {
+    const box = element.getBoundingClientRect();
+    if (!box.width || box.bottom <= origin.top) return [];
+    return [{
+      left: box.left - origin.left - 10, top: box.top - origin.top - 10,
+      right: box.right - origin.left + 10, bottom: box.bottom - origin.top + 10,
+    }];
+  });
+}
+
+function fitAtlas(reset = false) {
+  if (!stage.clientWidth || !stage.clientHeight) return;
+  graph.resize();
+  const width = graph.width();
+  const height = graph.height();
+  basePositions = atlasPositions(graphData.nodes, width, height, reservedAreas(), graphData.edges);
+  if (reset) dragged.clear();
+  graph.batch(() => {
+    graph.viewport({ zoom: 1, pan: { x: 0, y: 0 } });
+    graph.nodes().positions((node) => {
+      const { x, y } = basePositions.get(node.id());
+      const move = dragged.get(node.id());
+      return move ? { x: x + move.x * width, y: y + move.y * height } : { x, y };
+    });
+    syncEdgeCurves(graph.edges());
+    syncGraphAppearance(graph);
+  });
+  scheduleLabels();
+}
+
+function scheduleLabels() {
+  labelFrame ??= requestAnimationFrame(() => {
+    labelFrame = undefined;
+    const points = graph.nodes().map((node) => ({
+      node: node.data(),
+      ...node.renderedPosition(),
+      r: node.renderedWidth() / 2,
+    }));
+    const layout = placeLabels(points, graph.width(), graph.height(), reservedAreas(), graph.zoom(),
+      (text, size, weight) => {
+        textMeasurer.font = `${weight} ${size}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+        return textMeasurer.measureText(text).width;
+      });
+    for (const [id, button] of labelButtons) {
+      if (!layout.has(id)) {
+        button.remove();
+        labelButtons.delete(id);
+      }
+    }
+    for (const [id, { x, y, size, weight, leader }] of layout) {
+      if (!labelButtons.has(id)) {
+        const button = authorLabel(graph.getElementById(id));
+        labelButtons.set(id, button);
+        labels.append(button);
+      }
+      const button = labelButtons.get(id);
+      button.style.left = `${x}px`;
+      button.style.top = `${y}px`;
+      button.style.fontSize = `${size}px`;
+      button.style.fontWeight = weight;
+      if (leader) {
+        const line = button.firstElementChild ?? button.appendChild(document.createElement("i"));
+        line.style.width = `${leader.length}px`;
+        line.style.transform = `translate(${leader.x}px, ${leader.y}px) rotate(${leader.angle}rad)`;
+      } else {
+        button.firstElementChild?.remove();
+      }
+    }
+  });
+}
+
+function authorLabel(node) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = nodeDisplayLabel(node.data());
+  button.setAttribute("aria-label", node.data("label"));
+  button.dataset.community = node.data("community");
+  button.classList.toggle("muted", node.hasClass("muted"));
+  // Opening the papers panel can move a label under a stationary pointer.
+  button.onpointermove = (event) => {
+    if (event.pointerType !== "touch") preview(node, node.renderedPosition());
+  };
+  button.onmouseleave = endPreview;
+  button.onclick = () => selectAuthor(node.id());
+  return button;
+}
+
+function zoomBy(factor) {
+  const level = Math.max(graph.minZoom(), Math.min(graph.maxZoom(), graph.zoom() * factor));
+  graph.zoom({ level, renderedPosition: { x: graph.width() / 2, y: graph.height() / 2 } });
 }
 
 function bindGraphEvents() {
   graph.on("zoom", () => syncGraphAppearance(graph));
-  graph.on("mouseover", "node", (event) => {
-    focusNode(event.target, false);
-    showTooltip(event.target, event.renderedPosition);
-  });
-  graph.on("mousemove", "node", (event) => {
-    positionTooltip(event.renderedPosition);
-  });
-  graph.on("mouseout", "node", () => {
-    elements.tooltip.hidden = true;
-    if (selectedNode) {
-      focusNode(selectedNode, true);
-    } else {
-      clearGraphFocus();
-    }
-  });
-  graph.on("tap", "node", (event) => {
-    selectedNode = event.target;
-    focusNode(selectedNode, true);
-    renderDetails(selectedNode.id());
-  });
-  graph.on("tap", (event) => {
-    if (event.target === graph) {
-      clearSelection();
-    }
-  });
   graph.on("pan zoom drag", () => {
-    elements.tooltip.hidden = true;
+    tooltip.hidden = true;
+    scheduleLabels();
+  });
+  graph.on("drag", "node", ({ target }) => syncEdgeCurves(target.connectedEdges()));
+  graph.on("dragfree", "node", ({ target }) => {
+    const original = basePositions.get(target.id());
+    dragged.set(target.id(), {
+      x: (target.position("x") - original.x) / graph.width(),
+      y: (target.position("y") - original.y) / graph.height(),
+    });
+    endPreview();
+  });
+  graph.on("mouseover", "node", (event) => preview(event.target, event.renderedPosition));
+  graph.on("mouseout", "node", endPreview);
+  graph.on("tap", "node", (event) => selectAuthor(event.target.id()));
+  graph.on("tap", (event) => {
+    if (event.target === graph) clearSelection();
+  });
+  document.querySelector("#zoom-in").onclick = () => zoomBy(1.28);
+  document.querySelector("#zoom-out").onclick = () => zoomBy(1 / 1.28);
+  document.querySelector("#reset-button").onclick = () => {
+    clearSelection();
+    fitAtlas(true);
+  };
+  closeDetails.onclick = clearSelection;
+  document.addEventListener("pointerdown", (event) => {
+    if (!sourceStatus.contains(event.target)) sourceStatus.open = false;
   });
   document.addEventListener("keydown", (event) => {
+    if (index.open || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Escape") {
-      clearSelection();
-      elements.sourceStatus.open = false;
+      if (sourceStatus.open) sourceStatus.open = false;
+      else clearSelection();
+    } else if (event.key === "/") {
+      event.preventDefault();
+      findButton.click();
     }
-  });
-  window.addEventListener("resize", () => {
-    graph.resize();
-    graph.fit(undefined, viewportPadding(graph.width()));
   });
 }
 
-function focusNode(node, selected) {
-  graph.elements().removeClass("muted focused selected");
-  graph.elements().addClass("muted");
-  const neighborhood = node.closedNeighborhood();
-  neighborhood.removeClass("muted");
-  neighborhood.edges().addClass("focused");
-  if (selected) {
-    node.addClass("selected");
+function highlight(node) {
+  graph.batch(() => {
+    graph.elements().removeClass("muted focused selected");
+    if (!node) return;
+    const neighborhood = node.closedNeighborhood();
+    graph.elements().difference(neighborhood).addClass("muted");
+    neighborhood.edges().addClass("focused");
+    if (node === selectedNode) node.addClass("selected");
+  });
+  for (const [id, button] of labelButtons) {
+    button.classList.toggle("muted", graph.getElementById(id).hasClass("muted"));
   }
 }
 
-function clearGraphFocus() {
-  graph?.elements().removeClass("muted focused selected");
+function preview(node, position) {
+  if (previewedNode === node && !tooltip.hidden) return;
+  previewedNode = node;
+  highlight(node);
+  const count = node.data("publication_count");
+  document.querySelector("#tooltip-name").textContent = node.data("label");
+  document.querySelector("#tooltip-count").textContent = `${count} ${count === 1 ? "paper" : "papers"}`;
+  tooltip.hidden = false;
+  const left = position.x + tooltip.offsetWidth + 20 > graph.width()
+    ? position.x - tooltip.offsetWidth - 16 : position.x + 16;
+  const top = position.y - tooltip.offsetHeight - 14;
+  tooltip.style.left = `${Math.max(4, left)}px`;
+  tooltip.style.top = `${top < 0 ? position.y + 14 : top}px`;
+}
+
+function endPreview() {
+  previewedNode = undefined;
+  tooltip.hidden = true;
+  highlight(selectedNode);
+}
+
+function selectAuthor(id) {
+  selectedNode = graph.getElementById(id);
+  sourceStatus.open = false;
+  endPreview();
+  const author = authors.get(id);
+  const publications = publicationsForNode(graphData, id);
+  const years = publications.map((publication) => publication.year);
+  const timespan = years.length ? [...new Set([Math.min(...years), Math.max(...years)])].join("–") : "";
+  document.querySelector("#details-heading").textContent = author.is_focal ? "Publications" : "Shared papers";
+  document.querySelector("#details-name").textContent = author.label;
+  document.querySelector("#details-summary").textContent =
+    `${publications.length} ${publications.length === 1 ? "paper" : "papers"} · ${timespan}`;
+  const list = document.querySelector("#publication-list");
+  list.replaceChildren(...publications.map(publicationItem));
+  list.scrollTop = 0;
+  app.classList.add("reading");
+  details.hidden = false;
+  closeDetails.focus({ preventScroll: true });
 }
 
 function clearSelection() {
+  const id = selectedNode?.id();
   selectedNode = undefined;
-  clearGraphFocus();
-  elements.details.classList.remove("open");
-  elements.details.setAttribute("aria-hidden", "true");
-}
-
-function renderDetails(nodeId) {
-  const node = graphData.nodes.find((item) => item.id === nodeId);
-  const publications = publicationsForNode(graphData, nodeId);
-  elements.detailsName.textContent = node.label;
-  if (node.is_focal) {
-    elements.detailsSummary.textContent = `${publications.length} publications in this network`;
-  } else {
-    const suffix = publications.length === 1 ? "publication" : "publications";
-    elements.detailsSummary.textContent = `${publications.length} shared ${suffix} with ${focalAuthor().label}`;
-  }
-
-  elements.publicationList.replaceChildren(
-    ...publications.map((publication) => publicationItem(publication)),
-  );
-  elements.details.classList.add("open");
-  elements.details.setAttribute("aria-hidden", "false");
+  endPreview();
+  details.hidden = true;
+  app.classList.remove("reading");
+  if (id) (labelButtons.get(id) ?? findButton).focus({ preventScroll: true });
 }
 
 function publicationItem(publication) {
   const item = document.createElement("li");
   const link = document.createElement("a");
-  const title = document.createElement("span");
-  const metadata = document.createElement("span");
-  const authors = document.createElement("span");
-
   link.href = publication.url;
   link.target = "_blank";
   link.rel = "noreferrer";
-  title.className = "publication-title";
-  title.textContent = publication.title;
-  metadata.className = "publication-meta";
-  metadata.textContent = `${publication.year} · ${publication.venue}`;
-  authors.className = "publication-authors";
-  authors.textContent = publication.author_ids
-    .map((authorId) => graphData.nodes.find((node) => node.id === authorId)?.label)
-    .filter(Boolean)
-    .join(", ");
-  link.append(title, metadata, authors);
+  for (const [type, text] of [
+    ["title", publication.title],
+    ["meta", `${publication.year} · ${publication.venue}`],
+    ["authors", publication.author_ids.map((id) => authors.get(id).label).join(", ")],
+  ]) {
+    const span = document.createElement("span");
+    span.className = `publication-${type}`;
+    span.textContent = text;
+    link.append(span);
+  }
   item.append(link);
   return item;
 }
 
-function renderMetadata(data) {
-  const focal = focalAuthor();
-  elements.title.textContent = focal.label;
-  document.title = `${focal.label} · Co-author network`;
-  elements.summary.textContent = `${data.meta.coauthor_count} co-authors · ${data.meta.publication_count} publications · ${data.meta.year_range[0]}–${data.meta.year_range[1]}`;
-  const generatedAt = new Date(data.meta.generated_at);
-  elements.updatedAt.textContent = `Updated ${new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-  }).format(generatedAt)}`;
-  elements.updatedAt.title = `Last successful graph generation: ${generatedAt.toLocaleString()}`;
-  renderSourceStatus(elements.sourceStatus, data.meta);
+function normalize(text) {
+  return text.toLowerCase().normalize("NFD").replace(/\p{Mark}/gu, "").replaceAll("ø", "o");
 }
 
-function focalAuthor() {
-  return graphData.nodes.find((node) => node.id === graphData.meta.focal_author_id);
-}
-
-function showTooltip(node, renderedPosition) {
-  const count = node.data("publication_count");
-  elements.tooltipName.textContent = node.data("label");
-  elements.tooltipCount.textContent = `${count} ${count === 1 ? "publication" : "publications"}`;
-  elements.tooltip.hidden = false;
-  positionTooltip(renderedPosition);
-}
-
-function positionTooltip(position) {
-  if (!position) {
-    return;
+function bindIndex() {
+  const ranked = graphData.nodes.filter((author) => !author.is_focal)
+    .sort((a, b) => b.publication_count - a.publication_count || a.label.localeCompare(b.label));
+  function renderMatches() {
+    const query = normalize(search.value.trim());
+    matches.replaceChildren();
+    for (const author of ranked) {
+      if (!normalize(author.label).includes(query)) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.style.setProperty("--group", communityColor(author.community, activeTheme));
+      const count = document.createElement("small");
+      count.textContent = author.publication_count;
+      button.append(author.label, count);
+      button.onmouseenter = () => highlight(graph.getElementById(author.id));
+      button.onmouseleave = endPreview;
+      button.onclick = () => {
+        index.close();
+        selectAuthor(author.id);
+      };
+      matches.append(button);
+    }
+    if (!matches.childElementCount) {
+      const empty = document.createElement("p");
+      empty.textContent = "No matching authors";
+      matches.append(empty);
+    }
+    matches.scrollTop = 0;
   }
-  elements.tooltip.style.left = `${position.x + 18}px`;
-  elements.tooltip.style.top = `${position.y + 18}px`;
+  findButton.onclick = () => {
+    sourceStatus.open = false;
+    search.value = "";
+    renderMatches();
+    index.showModal();
+  };
+  search.oninput = renderMatches;
+  search.onkeydown = (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      matches.querySelector("button")?.click();
+    }
+  };
+  document.querySelector("#index-close").onclick = () => index.close();
+  index.onclose = endPreview;
+  index.onclick = (event) => {
+    if (event.target === index && event.clientX < index.getBoundingClientRect().left) index.close();
+  };
 }
 
-function resetGraph() {
-  if (!graph) {
-    return;
-  }
-  clearSelection();
-  restoreGeneratedLayout(graph, graphData.nodes);
-}
-
-function showError(error) {
-  elements.loading.hidden = true;
-  elements.error.hidden = false;
-  elements.errorMessage.textContent = error instanceof Error ? error.message : String(error);
-}
-
-function updateGraphTheme(theme) {
-  if (!graph) {
-    return;
-  }
-  const edgeColor = theme === "dark" ? "#91a4bf" : "#64748b";
-  graph.nodes().forEach((node) => {
-    node.data("color", communityColor(node.data("community"), theme));
-    node.data("label_color", theme === "dark" ? "#e8eef8" : "#172033");
-    node.data("label_outline", theme === "dark" ? "#07111f" : "#f6f8fc");
-    node.data("focal_border", theme === "dark" ? "#60a5fa" : "#2563eb");
-    node.data("selection_border", theme === "dark" ? "#ffffff" : "#0f172a");
-  });
-  graph.edges().forEach((edge) => edge.data("color", edgeColor));
-  graph.style().update();
-}
-
-function applyDocumentTheme(theme) {
+function applyTheme(theme) {
   activeTheme = theme;
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]').content =
-    theme === "dark" ? "#07111f" : "#f6f8fc";
-  elements.themeButton.setAttribute(
-    "aria-label",
-    theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
-  );
-  updateGraphTheme(theme);
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#20211e" : "#faf8f1";
+  themeButton.setAttribute("aria-label", theme === "dark" ? "Switch to paper theme" : "Switch to dark theme");
+  if (graph) graph.style(graphStyles(theme));
 }
 
-elements.themeButton.addEventListener("click", () => {
-  manualTheme = activeTheme === "dark" ? "light" : "dark";
+themeButton.onclick = () => {
+  applyTheme(activeTheme === "dark" ? "light" : "dark");
   try {
-    window.localStorage.setItem("coauthors-theme", manualTheme);
+    localStorage.setItem("coauthors-theme", activeTheme);
   } catch (error) {
-    if (!(error instanceof DOMException)) {
-      throw error;
-    }
+    if (!(error instanceof DOMException)) throw error;
   }
-  applyDocumentTheme(manualTheme);
-});
-
-mediaTheme.addEventListener("change", (event) => {
-  if (!manualTheme) {
-    applyDocumentTheme(resolveTheme(undefined, event.matches));
-  }
-});
+};
 
 function readStoredTheme() {
   try {
-    return window.localStorage.getItem("coauthors-theme");
+    return localStorage.getItem("coauthors-theme");
   } catch (error) {
-    if (error instanceof DOMException) {
-      return undefined;
-    }
-    throw error;
+    if (!(error instanceof DOMException)) throw error;
+    return undefined;
   }
 }

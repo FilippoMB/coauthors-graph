@@ -4,16 +4,16 @@ A modern, interactive view of [Filippo Maria Bianchi's](https://dblp.org/pid/139
 
 **Live site:** [filippomb.github.io/coauthors-graph](https://filippomb.github.io/coauthors-graph/)
 
-The graph uses color for collaboration communities, node size for publication frequency, and edge width for the number of works shared by each author pair. The focal author is the large white node. Node labels use initials for clarity; hover or select a node to see the full name. Click an author to inspect shared publications, drag nodes to explore, or use **Reset layout** to restore the generated positions and viewport.
+The Atlas view puts the focal author’s initials at the center. Colors identify collaboration communities. Larger circles indicate more publications, and thicker lines mean the two authors have shared more papers. Large circles show the paper count when it fits.
 
-Labels stay at least 12 screen pixels tall when zoomed out. Link widths remain visible at every zoom level (0.65–4.6 screen pixels, logarithmically scaled by shared papers); more frequent collaborations are also higher contrast.
+The map gives each visible community a surname label where space permits, then adds more names as you zoom in. Hover for a full name or select an author to inspect shared publications. **Find an author** (shortcut `/`) searches the complete index, including authors without visible labels. Select the publication count for the full bibliography. Drag nodes to explore, use **Reset layout** to restore the opening view, or press Escape to close a panel.
 
 ## How it works
 
 The project is split into two deliberately small parts:
 
 1. The Python package in `src/coauthors_graph` independently refreshes DBLP, Semantic Scholar, and arXiv, reconciles contributor identities, removes duplicate preprint/published records, constructs a weighted NetworkX graph, detects communities, computes a deterministic layout, and writes schema-v3 JSON plus a durable source snapshot.
-2. The Vite/Cytoscape.js frontend in `web` renders that JSON as a responsive, accessible static site with adaptive light and dark themes.
+2. The Vite/Cytoscape.js frontend in `web` arranges the communities for the available screen space, using the generated positions to vary the spacing within each group. The default theme is cream paper. Readers can switch to dark mode, and the browser remembers their choice.
 
 DBLP PIDs remain the primary author identities. Semantic Scholar contributors are mapped by the focal IDs, explicit overrides, or unambiguous normalized names; genuinely unmatched contributors retain stable `s2:` IDs. All scholarly outputs from 2013 onward contribute equally, including articles, conference papers, preprints, books, chapters, datasets, theses, and editor-only proceedings. Co-editors therefore appear as collaborators.
 

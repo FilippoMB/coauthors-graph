@@ -7,7 +7,6 @@ import {
   isSafePublicationUrl,
   nodeDisplayLabel,
   nodeSize,
-  originalNodePositions,
   publicationsForNode,
   resolveTheme,
   validateGraphData,
@@ -115,18 +114,22 @@ describe("graph data", () => {
     }
   });
 
-  it("uses initials on nodes without changing the full author name", () => {
-    expect(nodeDisplayLabel(data.nodes[0])).toBe("A. M. Example");
+  it("uses surnames without changing full author names", () => {
+    expect(nodeDisplayLabel(data.nodes[0])).toBe("Example");
     expect(data.nodes[0].label).toBe("Alice Maria Example");
+    expect(nodeDisplayLabel({ label: "Enrico De Santis" })).toBe("De Santis");
+    expect(nodeDisplayLabel({ label: "Cristina Soguero-Ruíz 0002" })).toBe("Soguero-Ruíz");
+    expect(nodeDisplayLabel({ label: "M. Rypdal" })).toBe("Rypdal");
+    expect(nodeDisplayLabel({ label: "Cher" })).toBe("Cher");
   });
 
   it("scales visual weight monotonically and clamps extremes", () => {
-    expect(nodeSize(1)).toBeGreaterThanOrEqual(24);
+    expect(nodeSize(1)).toBeGreaterThanOrEqual(9);
     expect(nodeSize(10)).toBeGreaterThan(nodeSize(1));
-    expect(nodeSize(10000)).toBe(60);
-    expect(nodeSize(1, true)).toBe(84);
+    expect(nodeSize(10000)).toBe(48);
+    expect(nodeSize(1, true)).toBeGreaterThan(nodeSize(10000));
     expect(edgeWidth(10)).toBeGreaterThan(edgeWidth(1));
-    expect(edgeWidth(1)).toBe(0.65);
+    expect(edgeWidth(1)).toBe(0.8);
     expect(edgeWidth(10000)).toBe(4.6);
     expect(edgeOpacity(10)).toBeGreaterThan(edgeOpacity(1));
     expect(edgeOpacity(10000)).toBe(0.64);
@@ -138,18 +141,11 @@ describe("graph data", () => {
     expect(publicationsForNode(data, "a")).toHaveLength(2);
   });
 
-  it("restores each node to its generated position", () => {
-    const positions = originalNodePositions([
-      { id: "a", x: 12.5, y: -4 },
-      { id: "b", x: 7, y: 9 },
-    ]);
-    expect(positions.get("a")).toEqual({ x: 12.5, y: -4 });
-    expect(positions.get("b")).toEqual({ x: 7, y: 9 });
-  });
-
-  it("resolves adaptive themes and theme-specific colors", () => {
-    expect(resolveTheme(undefined, true)).toBe("dark");
-    expect(resolveTheme("light", true)).toBe("light");
+  it("starts on paper unless the reader saved a dark preference", () => {
+    expect(resolveTheme(undefined)).toBe("light");
+    expect(resolveTheme("dark")).toBe("dark");
+    expect(resolveTheme("light")).toBe("light");
+    expect(resolveTheme("invalid")).toBe("light");
     expect(communityColor(2, "dark")).not.toBe(communityColor(2, "light"));
   });
 });

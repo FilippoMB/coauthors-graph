@@ -1,31 +1,11 @@
 const LIGHT_COMMUNITIES = [
-  "#2563eb",
-  "#db2777",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#0891b2",
-  "#dc2626",
-  "#4f46e5",
-  "#65a30d",
-  "#c026d3",
-  "#0f766e",
-  "#ea580c",
+  "#197e73", "#3f62c8", "#9870b5", "#cf4c2d", "#d39427", "#bb647e",
+  "#387c99", "#a19c42", "#a65d39", "#679550", "#69788d", "#a34e62",
 ];
 
 const DARK_COMMUNITIES = [
-  "#60a5fa",
-  "#f472b6",
-  "#34d399",
-  "#fbbf24",
-  "#a78bfa",
-  "#22d3ee",
-  "#fb7185",
-  "#818cf8",
-  "#a3e635",
-  "#e879f9",
-  "#2dd4bf",
-  "#fb923c",
+  "#5fc5ac", "#8faaff", "#c7a1e0", "#ff835b", "#edb84a", "#ee91ac",
+  "#76b9db", "#c6c866", "#ec9a70", "#9fce7d", "#b3bbd4", "#db8c9b",
 ];
 
 export function validateGraphData(value) {
@@ -119,7 +99,13 @@ export function validateGraphData(value) {
 }
 
 export function nodeDisplayLabel(node) {
-  return node.short_label;
+  // Remove DBLP's disambiguation suffix, keeping family names like De Santis.
+  const parts = node.label.trim().replace(/\s+\d{4}$/, "").split(/\s+/);
+  let first = parts.length - 1;
+  while (first > 1 && /^(de|la|del|van|von|der|den|di|da)$/i.test(parts[first - 1])) {
+    first--;
+  }
+  return parts.slice(first).join(" ");
 }
 
 export function isSafePublicationUrl(value) {
@@ -160,15 +146,15 @@ export function isSafePublicationUrl(value) {
 
 export function nodeSize(publicationCount, isFocal = false) {
   if (isFocal) {
-    return 84;
+    return 56;
   }
   const count = Math.max(0, Number(publicationCount) || 0);
-  return Math.min(60, Math.max(24, 19 + 7.5 * Math.log2(1 + count)));
+  return Math.min(48, 2.2 + 7.3 * Math.sqrt(count));
 }
 
 export function edgeWidth(publicationCount) {
   const count = Math.max(1, Number(publicationCount) || 1);
-  return Math.min(4.6, 0.65 + 0.9 * Math.log2(count));
+  return Math.min(4.6, 0.8 + 0.48 * Math.log2(count));
 }
 
 export function edgeOpacity(publicationCount) {
@@ -197,13 +183,6 @@ export function publicationsForNode(data, nodeId) {
   return data.publications.filter((publication) => publicationIds.has(publication.id));
 }
 
-export function originalNodePositions(nodes) {
-  return new Map(nodes.map((node) => [node.id, { x: node.x, y: node.y }]));
-}
-
-export function resolveTheme(storedTheme, prefersDark) {
-  if (storedTheme === "light" || storedTheme === "dark") {
-    return storedTheme;
-  }
-  return prefersDark ? "dark" : "light";
+export function resolveTheme(storedTheme) {
+  return storedTheme === "dark" ? "dark" : "light";
 }
